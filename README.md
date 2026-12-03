@@ -2,7 +2,7 @@
 
 漫画 / 本子文件夹批量压缩工具，带 GUI、拖拽、多进程并发、断点续传和**广告页检测**。
 
-当前版本：**0.1.1**（更新记录见 [CHANGELOG.md](CHANGELOG.md)）。
+当前版本：**0.2.0**（更新记录见 [CHANGELOG.md](CHANGELOG.md)）。
 
 > A Windows GUI/CLI batch manga image compressor: drag & drop folders, JPEG re-compression with grayscale detection, resume support, and ad-page detection (QR code + perceptual hashes).
 
@@ -25,13 +25,13 @@
 ## 环境要求
 
 - Windows 10 / 11
-- Python 3.9+
-- 依赖见 `requirements.txt`
+- Python 3.11（PyQt5 5.15.2）
+- 依赖见 `requirements.txt`（PyQt5 / Pillow / numpy / opencv-python）
 
 ## 安装
 
 ```bat
-git clone https://github.com/<you>/MangaCompress.git
+git clone https://github.com/a2722/MangaCompress.git
 cd MangaCompress
 py -3 -m pip install -r requirements.txt
 ```
@@ -76,11 +76,24 @@ py -3 run_cli.py --src "D:\comics\example" --out "D:\comics\example_small" --max
 
 ## GUI 使用
 
-1. 把漫画文件夹拖进蓝色区域（可多个）——**拖入即自动开始**，运行中拖入会排队
-2. （可选）把确认是广告的图片拖进黄色区域 → 自动算感知哈希
-3. 广告处理方式和压缩参数在拖入前设置（拖入后立即按当前参数开始）
+界面为 PyQt5 双主题（跟随系统 / 浅色 / 深色），顶部 **任务 / 设置** 两个标签页。
+
+1. 把漫画文件夹拖进拖拽区（可多个）——**拖入即自动开始**，运行中拖入会排队
+2. 设置页里把确认是广告的图片拖进黄色样图区（也可点击选择）→ 自动算感知哈希
+3. 压缩参数、广告处理方式、主题等在 **设置** 页调整，改动自动保存
 4. 需要暂停点「停止」；之后点「继续」或重新拖入文件夹即可断点续传
-5. 完成后输出目录里会生成 `_ads_report.csv`
+5. 双击任务行打开输出目录；右键可重试 / 移除 / 复制路径 / 资源管理器定位
+6. 完成后输出目录里会生成 `_ads_report.csv`
+
+常用快捷键：
+
+| 快捷键 | 功能 |
+|---|---|
+| Ctrl+O | 添加文件夹 |
+| Delete | 移除选中任务 |
+| Ctrl+1 / Ctrl+2 | 任务 / 设置 |
+| Ctrl+L | 聚焦日志搜索 |
+| Ctrl+Shift+C | 复制当前可见日志 |
 
 输出示例：
 
@@ -174,8 +187,13 @@ MangaCompress/
 │  ├─ engine.py            编排
 │  ├─ cli.py               命令行参数
 │  ├─ jobrunner.py         GUI 子进程控制
-│  ├─ gui_ui.py            GUI 布局
-│  └─ gui.py               GUI 逻辑
+│  ├─ gui.py               兼容入口（转发到 ui.app）
+│  └─ ui/
+│     ├─ theme.py          双主题 token / QSS / 系统深浅色
+│     ├─ widgets.py        卡片、拖拽区、任务表、日志、状态栏等
+│     ├─ pages.py          任务页 / 设置页
+│     ├─ window.py         主窗口、导航、快捷键、几何记忆
+│     └─ app.py            GUI 控制器 / 队列 / 子进程 / 持久化
 ```
 
 ## 隐私

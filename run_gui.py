@@ -34,15 +34,27 @@ def main():
     except Exception:
         tb = traceback.format_exc()
         path = _log_error(tb)
+        shown = False
         try:
-            import tkinter as tk
-            from tkinter import messagebox
-            r = tk.Tk()
-            r.withdraw()
-            messagebox.showerror("漫画压缩器启动失败", tb[-1800:] + "\n\n日志：" + path)
-            r.destroy()
+            from PyQt5.QtWidgets import QApplication, QMessageBox
+            app = QApplication.instance() or QApplication(sys.argv)
+            QMessageBox.critical(None, "漫画压缩器启动失败",
+                                 tb[-1800:] + "\n\n日志：" + path)
+            shown = True
         except Exception:
             pass
+        if not shown:
+            # Last-resort dialog when PyQt itself is unavailable or broken.
+            try:
+                import tkinter as tk
+                from tkinter import messagebox
+                root = tk.Tk()
+                root.withdraw()
+                messagebox.showerror("漫画压缩器启动失败",
+                                     tb[-1800:] + "\n\n日志：" + path)
+                root.destroy()
+            except Exception:
+                pass
 
 
 if __name__ == "__main__":
