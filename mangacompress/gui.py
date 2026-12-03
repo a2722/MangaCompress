@@ -1,5 +1,9 @@
 # -*- coding: utf-8 -*-
-"""Application logic (layout lives in gui_ui.py, subprocess runner in jobrunner.py)."""
+"""Application logic (layout in gui_ui.py, subprocess runner in jobrunner.py).
+
+Folders start automatically as soon as they are dropped / added; there is no
+"start" button. A "继续" button only appears enabled when a queue was stopped.
+"""
 import json
 import os
 import queue
@@ -34,8 +38,11 @@ class App:
         self.jobs = {}
         self.job_seq = 0
         self.msgq = queue.Queue()
+        self.run_lock = threading.Lock()
         self.running = False
         self.stopping = False
+        self.paused = False
+        self.closing = False
         self.last_out = None
         self.runner = None
         build_ui(self)
@@ -98,7 +105,14 @@ class App:
 
     def add_job(self, path):
         src = os.path.abspath(path)
-        if any(j["src"] == src for j in self.jobs.values()):
+        old = next((j for j in self.jobs.values() if j["src"] == src), None)
+        if old:
+            if old["status"] == "压缩中":
+                return
+            old["status"] = "等待"
+            self._set_status(old["iid"], "等待")
+            self.paused = False
+            self.root.after(80, self._kick)
             return
         out = src.rstrip("\\/") + config.SUFFIX
         self.job_seq += 1
@@ -108,6 +122,8 @@ class App:
         self.tree.insert("", "end", iid=iid, values=(src, out, "等待", "计算中…"))
         self._log(f"加入队列：{src}")
         threading.Thread(target=self._measure_job, args=(iid, src), daemon=True).start()
+        self.paused = False
+        self.root.after(80, self._kick)
 
     def _measure_job(self, iid, src):
         total = 0
@@ -124,13 +140,18 @@ class App:
 
     def remove_selected(self):
         for iid in self.tree.selection():
+            if self.jobs.get(iid, {}).get("status") == "压缩中":
+                continue
             self.tree.delete(iid)
             self.jobs.pop(iid, None)
+        self._update_buttons()
 
     def clear_jobs(self):
-        if not self.running:
-            self.tree.delete(*self.tree.get_children())
-            self.jobs.clear()
+        if self.running:
+            return
+        self.tree.delete(*self.tree.get_children())
+        self.jobs.clear()
+        self._update_buttons()
 
     def _set_status(self, iid, status):
         job = self.jobs.get(iid)
@@ -198,32 +219,54 @@ class App:
             messagebox.showerror("参数错误", "数值参数格式不正确")
             return None
 
-    # ------------------------------------------------------------- run
-    def start(self):
-        if self.running:
-            return
-        opts = self._read_opts()
-        if not opts:
-            return
-        jobs = [j for j in self.jobs.values() if j["status"] != "完成"]
-        if not jobs:
-            messagebox.showinfo("提示", "先拖入漫画文件夹")
-            return
-        self._save_settings()
-        self.running = True
-        self.stopping = False
-        self.btn_start.configure(state="disabled")
-        self.btn_stop.configure(state="normal")
-        self._log("=" * 60)
-        threading.Thread(target=self._run_queue, args=(jobs, opts), daemon=True).start()
+    # ------------------------------------------------------------- queue
+    def _update_buttons(self):
+        unfinished = any(j.get("status") in ("等待", "已停止", "失败") for j in self.jobs.values())
+        self.btn_stop.configure(state="normal" if self.running else "disabled")
+        self.btn_resume.configure(state="normal" if (not self.running and unfinished) else "disabled")
 
-    def _run_queue(self, jobs, opts):
-        for job in jobs:
-            if self.stopping:
-                break
+    def _kick(self):
+        """Start the queue if it is not running (called on drop / resume)."""
+        with self.run_lock:
+            if self.running:
+                return
+            pending = [j for j in self.jobs.values()
+                       if j.get("status") in ("等待", "已停止", "失败")]
+            if not pending:
+                self._update_buttons()
+                return
+            opts = self._read_opts()
+            if not opts:
+                return
+            for j in pending:
+                j["status"] = "等待"
+                self._set_status(j["iid"], "等待")
+            self._save_settings()
+            self.running = True
+            self.stopping = False
+            self.paused = False
+            self._update_buttons()
+        self._log(f"自动开始：{len(pending)} 个任务")
+        threading.Thread(target=self._queue_loop, args=(opts,), daemon=True).start()
+
+    def resume(self):
+        self.paused = False
+        self._kick()
+
+    def _queue_loop(self, opts):
+        while True:
+            with self.run_lock:
+                if self.stopping:
+                    self.running = False
+                    break
+                job = next((j for j in self.jobs.values() if j.get("status") == "等待"), None)
+                if job is None:
+                    self.running = False
+                    break
+                job["status"] = "压缩中"
             self.msgq.put(("job_status", job["iid"], "压缩中"))
             self._run_one(job, opts)
-        self.msgq.put(("all_done", None, None))
+        self.msgq.put(("run_state", None, None))
 
     def _run_one(self, job, opts):
         stop_file = os.path.join(config.DEFAULT_STATE_DIR, "stop_gui.txt")
@@ -256,18 +299,18 @@ class App:
             lambda d: self.msgq.put(("progress", job, d)),
             lambda m: self.msgq.put(("log", m, None)),
             lambda d: self.msgq.put(("done", job, d)))
-        if self.stopping:
-            self.msgq.put(("job_status", job["iid"], "已停止"))
-        else:
-            self.msgq.put(("job_status", job["iid"], "完成" if rc == 0 else "失败"))
+        status = "已停止" if self.stopping else ("完成" if rc == 0 else "失败")
+        job["status"] = status
+        self.msgq.put(("job_status", job["iid"], status))
 
     def stop(self):
         if not self.running:
             return
         self.stopping = True
+        self.paused = True
         if self.runner:
             self.runner.request_stop()
-        self._log("已请求停止：当前文件处理完后退出；再点开始可续传。")
+        self._log("已请求停止：当前文件处理完后退出；可点「继续」或重新拖入文件夹恢复。")
         self.btn_stop.configure(state="disabled")
 
     def open_output(self):
@@ -285,7 +328,7 @@ class App:
         else:
             messagebox.showinfo("提示", "还没有生成输出目录")
 
-    # ------------------------------------------------------------- queue
+    # ------------------------------------------------------------- messages
     def _poll_queue(self):
         try:
             while True:
@@ -329,30 +372,28 @@ class App:
                     self._refresh_samples_label()
                     if b:
                         self._log(f"已加入 {b} 张广告样图（共 {len(self.samples)} 张）")
-                elif kind == "all_done":
+                elif kind == "run_state":
                     self.running = False
                     self.stopping = False
-                    self.btn_start.configure(state="normal")
-                    self.btn_stop.configure(state="disabled")
-                    if self.bar["value"] > 0:
-                        self.bar["value"] = 100
-                    self._log("队列处理结束。")
-                    if self.last_out:
-                        try:
-                            messagebox.showinfo("完成", f"压缩完成：\n{self.last_out}")
-                        except Exception:
-                            pass
+                    self._update_buttons()
+                    if self.paused:
+                        self.var_status.set("已停止 · 点「继续」或重新拖入文件夹可恢复")
+                    elif any(j.get("status") in ("已停止", "失败") for j in self.jobs.values()):
+                        self.var_status.set("有任务中止/失败 · 点「继续」可重试")
+                    else:
+                        self.var_status.set("就绪 · 拖入文件夹自动开始")
         except queue.Empty:
             pass
         self.root.after(120, self._poll_queue)
 
     def on_close(self):
         if self.running:
-            if not messagebox.askyesno("退出", "正在压缩，确定要退出吗？\n（可以下次再点开始续传）"):
+            if not messagebox.askyesno("退出", "正在压缩，确定要退出吗？\n（下次拖入同一文件夹可续传）"):
                 return
             if self.runner:
                 self.runner.request_stop()
                 self.runner.kill()
+        self.closing = True
         self.root.destroy()
 
     def run(self):

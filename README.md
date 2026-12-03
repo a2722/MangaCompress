@@ -2,10 +2,13 @@
 
 漫画 / 本子文件夹批量压缩工具，带 GUI、拖拽、多进程并发、断点续传和**广告页检测**。
 
+当前版本：**0.1.1**（更新记录见 [CHANGELOG.md](CHANGELOG.md)）。
+
 > A Windows GUI/CLI batch manga image compressor: drag & drop folders, JPEG re-compression with grayscale detection, resume support, and ad-page detection (QR code + perceptual hashes).
 
 ## 功能
 
+- **拖入文件夹即自动开始压缩**，运行中继续拖入会自动排队；无需点开始按钮
 - 拖入文件夹 → 在同级生成 `<文件夹名>_compressed`，原目录不改动
 - 多进程并发（默认 12），批量处理几万张图
 - 长边上限、JPEG 质量可调；PNG / WebP / BMP / TIFF 统一转 JPEG
@@ -73,10 +76,10 @@ py -3 run_cli.py --src "D:\comics\example" --out "D:\comics\example_small" --max
 
 ## GUI 使用
 
-1. 把漫画文件夹拖进蓝色区域（可多个）
+1. 把漫画文件夹拖进蓝色区域（可多个）——**拖入即自动开始**，运行中拖入会排队
 2. （可选）把确认是广告的图片拖进黄色区域 → 自动算感知哈希
-3. 选择广告处理方式（默认「只报告」）和压缩参数
-4. 点「开始压缩」
+3. 广告处理方式和压缩参数在拖入前设置（拖入后立即按当前参数开始）
+4. 需要暂停点「停止」；之后点「继续」或重新拖入文件夹即可断点续传
 5. 完成后输出目录里会生成 `_ads_report.csv`
 
 输出示例：
@@ -157,6 +160,9 @@ MangaCompress/
 ├─ run_gui.py              GUI 入口
 ├─ run_cli.py              CLI 入口
 ├─ requirements.txt
+├─ README.md
+├─ CHANGELOG.md            版本更新记录
+├─ LICENSE                 MIT
 ├─ mangacompress/
 │  ├─ config.py            默认参数/路径
 │  ├─ utils.py             长路径/日志/进度
