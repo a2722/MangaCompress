@@ -1,0 +1,14 @@
+__pycache__/
+*.py[cod]
+*.log
+*.jsonl
+*.lnk
+ad_samples.json
+settings.json
+state/
+.venv/
+venv/
+build/
+dist/
+.idea/
+.vscode/

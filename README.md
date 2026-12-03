@@ -1,0 +1,187 @@
+# MangaCompress
+
+漫画 / 本子文件夹批量压缩工具，带 GUI、拖拽、多进程并发、断点续传和**广告页检测**。
+
+> A Windows GUI/CLI batch manga image compressor: drag & drop folders, JPEG re-compression with grayscale detection, resume support, and ad-page detection (QR code + perceptual hashes).
+
+## 功能
+
+- 拖入文件夹 → 在同级生成 `<文件夹名>_compressed`，原目录不改动
+- 多进程并发（默认 12），批量处理几万张图
+- 长边上限、JPEG 质量可调；PNG / WebP / BMP / TIFF 统一转 JPEG
+- 自动识别伪黑白扫描并转灰度（体积大幅下降）
+- 压不小就保留原文件/原格式，避免越压越大
+- 断点续传：中断后再次开始会跳过已完成文件
+- 广告页检测：
+  - 二维码（OpenCV，兼容 ECI 编码）
+  - 用户提供的广告样图 → **dHash + pHash 感知哈希**匹配
+  - 多章节重复页、近乎全白的空白页
+- 广告处理方式：只报告 / 移到隔离文件夹 / 直接删除
+- 输出 `_ads_report.csv` 清单
+
+## 环境要求
+
+- Windows 10 / 11
+- Python 3.9+
+- 依赖见 `requirements.txt`
+
+## 安装
+
+```bat
+git clone https://github.com/<you>/MangaCompress.git
+cd MangaCompress
+py -3 -m pip install -r requirements.txt
+```
+
+## 启动
+
+### 无控制台（推荐）
+
+```powershell
+powershell -ExecutionPolicy Bypass -File install_shortcut.ps1
+```
+
+会在桌面创建 `MangaCompress.lnk`，双击直接出界面，没有黑窗。
+
+也可以直接双击 `launch.vbs`，或：
+
+```bat
+pythonw run_gui.py
+```
+
+### 普通方式（带控制台，便于看日志）
+
+```bat
+py -3 run_gui.py
+```
+
+### 命令行
+
+```bat
+py -3 run_cli.py --src "D:\comics\example" --workers 12 --ad-mode report
+py -3 run_cli.py --src "D:\comics\example" --out "D:\comics\example_small" --max-edge 1600 --qc 78
+```
+
+参数：
+
+```
+--src --out --workers --max-edge --qc --qg
+--ad-mode none|report|move|delete
+--samples --dhash-thr --phash-thr
+--no-qr --no-samples --state-dir --stop-file
+```
+
+## GUI 使用
+
+1. 把漫画文件夹拖进蓝色区域（可多个）
+2. （可选）把确认是广告的图片拖进黄色区域 → 自动算感知哈希
+3. 选择广告处理方式（默认「只报告」）和压缩参数
+4. 点「开始压缩」
+5. 完成后输出目录里会生成 `_ads_report.csv`
+
+输出示例：
+
+```
+D:\comics\example            (原目录)
+D:\comics\example_compressed (压缩结果)
+D:\comics\example_compressed\_ads_report.csv
+```
+
+## 压缩参数
+
+| 项 | 默认值 |
+|---|---|
+| 长边上限 | 2000 px（Lanczos） |
+| 彩色 JPEG | quality 82，4:2:0，progressive |
+| 灰度 JPEG | quality 85 |
+| 小 JPEG | ≤300KB 且长边不超限时原样复制 |
+| 并发 | 12 个进程 |
+| 元数据 | 去除 |
+
+参考：iPhone 16 竖屏满宽约 1179 px；2000 px 长边对应约 0.5–1 MB/页，日常阅读几乎无感。想更小用 `--max-edge 1600 --qc 78`，想更清晰用 `--max-edge 2400 --qc 86`。
+
+## 广告检测原理
+
+### 二维码
+
+OpenCV `QRCodeDetector` 检测二维码**图案**，不依赖二维码文字内容（ECI 编码也能识别）。单信号误报可能偏高，建议配合样图哈希。
+
+### 样图感知哈希
+
+把确认是广告的图片拖入 GUI，程序计算：
+
+- **dHash（64-bit）**：对缩放、重压缩稳健
+- **pHash（64-bit，DCT）**：对亮度/压缩更稳
+
+匹配条件（可调）：`dHash 汉明距离 ≤ 6` 或 `pHash ≤ 10`。
+
+> 为什么不用 MD5：同一条广告在不同书里通常会被重新压缩、缩放、换格式，文件哈希必然不同；感知哈希才能跨文件匹配。
+
+样图保存在 `%LOCALAPPDATA%\MangaCompress\ad_samples.json`，后续压缩其他文件夹可直接复用。
+
+### 其他信号
+
+- **重复页**：同一个感知哈希在多个章节/文件夹重复出现
+- **空白页**：接近全白的页面
+
+### 处理方式
+
+| 模式 | 行为 |
+|---|---|
+| 只报告（默认） | 只写 `_ads_report.csv` |
+| 移到隔离文件夹 | 移到同级 `<输出>_ads_quarantine`，保留目录结构，可手动还原 |
+| 直接删除 | 从压缩库删除 |
+| 关闭 | 不做广告检测 |
+
+报告列：`action, reasons, qr, hash_hit, hash_d, hash_p, recurring, blank, out_rel, rel, out_size`
+
+## 断点续传与配置
+
+状态、样图、设置都在：
+
+```
+%LOCALAPPDATA%\MangaCompress\
+├─ ad_samples.json
+├─ settings.json
+└─ state\
+```
+
+再次处理同一个源目录会按状态跳过已完成文件。修改压缩参数或样图会使用新的状态（重新处理）。
+
+## 目录结构
+
+```
+MangaCompress/
+├─ launch.vbs              无控制台启动
+├─ install_shortcut.ps1    创建桌面快捷方式
+├─ run_gui.py              GUI 入口
+├─ run_cli.py              CLI 入口
+├─ requirements.txt
+├─ mangacompress/
+│  ├─ config.py            默认参数/路径
+│  ├─ utils.py             长路径/日志/进度
+│  ├─ hashing.py           dHash / pHash / 样图存储
+│  ├─ planner.py           扫描/命名/建目录
+│  ├─ imageworker.py       单图分析 + 压缩（工作进程）
+│  ├─ state.py             断点续传状态
+│  ├─ ads.py               广告报告 / 隔离 / 删除
+│  ├─ engine.py            编排
+│  ├─ cli.py               命令行参数
+│  ├─ jobrunner.py         GUI 子进程控制
+│  ├─ gui_ui.py            GUI 布局
+│  └─ gui.py               GUI 逻辑
+```
+
+## 隐私
+
+- 全部处理在本地完成，**不联网、不上传任何图片**
+- 状态/样图/设置只写入 `%LOCALAPPDATA%\MangaCompress\`
+- 源码中不包含账号、密钥、IP 或用户目录
+
+## 免责声明
+
+请只处理你拥有版权或已获授权的内容。本工具仅做本地图像处理，不对内容来源负责。
+
+## License
+
+MIT
